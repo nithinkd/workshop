@@ -15,6 +15,10 @@ Nithin was on a flight with a seat behind the wing. He sent three photos (the la
 
 No drawing, no dimensions, no aircraft type. The question for this piece is simple: can Claude CAD turn that into a real 3D model?
 
+Here is the result. It is the real model, not a video: drag to turn it, and use the sliders to move the slats, flaps, spoilers and aileron.
+
+<iframe src="viewer.html" title="Interactive 3D model of the wing" loading="lazy" style="width:100%;height:540px;border:1px solid #d5dbe3;border-radius:8px;"></iframe>
+
 **Short answer:** yes for a recognisable model whose parts move, in about an hour. No for an accurate replica. The photos say what is on the wing and what colour it is. They do not say how big anything is.
 
 ![The three photos](photos.jpg)

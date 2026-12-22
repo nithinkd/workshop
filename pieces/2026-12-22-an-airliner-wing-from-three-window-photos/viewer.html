@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Airliner wing: interactive model</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #eef2f6; font: 14px/1.3 -apple-system, "Segoe UI", Roboto, sans-serif; color: #1c2430; overflow: hidden; }
+  #view { position: absolute; inset: 0 0 auto 0; height: calc(100% - 118px); touch-action: none; }
+  canvas { display: block; }
+  #panel { position: absolute; left: 0; right: 0; bottom: 0; height: 118px; box-sizing: border-box; padding: 8px 12px; background: #fff; border-top: 1px solid #d5dbe3; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px 14px; align-content: start; }
+  label { display: block; font-size: 12px; color: #4a5565; }
+  label b { color: #1c2430; font-weight: 600; }
+  input[type=range] { width: 100%; margin: 2px 0 0; accent-color: #1c46a0; }
+  #poses { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button { font: inherit; padding: 5px 12px; border: 1px solid #b9c2ce; border-radius: 6px; background: #f6f8fa; color: #1c2430; cursor: pointer; }
+  button:hover { background: #e9eef4; }
+  #hint { margin-left: auto; font-size: 12px; color: #6b7686; }
+  #msg { position: absolute; left: 12px; top: 10px; font-size: 13px; color: #4a5565; }
+  @media (max-width: 560px) { #panel { grid-template-columns: repeat(2, 1fr); height: 150px; } #view { height: calc(100% - 150px); } #hint { display: none; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="view"></div>
+<div id="msg">Loading the model…</div>
+<div id="panel">
+  <div><label>Slats <b id="v_slats"></b></label><input type="range" id="slats" step="0.5"></div>
+  <div><label>Flaps <b id="v_flaps"></b></label><input type="range" id="flaps" step="0.5"></div>
+  <div><label>Spoilers <b id="v_spoilers"></b></label><input type="range" id="spoilers" step="0.5"></div>
+  <div><label>Aileron <b id="v_aileron"></b></label><input type="range" id="aileron" step="0.5"></div>
+  <div id="poses">
+    <button data-pose="0,0,0,0">Cruise</button>
+    <button data-pose="14,12,0,0">Takeoff</button>
+    <button data-pose="16,30,40,0">Landing roll</button>
+    <span id="hint">Drag to turn, scroll or pinch to zoom, right-drag to move</span>
+  </div>
+</div>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
+
+const box = document.getElementById("view"), msg = document.getElementById("msg");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+box.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xeef2f6);
+const camera = new THREE.PerspectiveCamera(32, 1, 1, 5000);
+camera.up.set(0, 0, 1);                       // the model's Z is up
+camera.position.set(-275, -125, 165);         // from behind and inboard, like the window seat
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(-80, 125, 14);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8f99a8, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.9); sun.position.set(-150, -250, 400); scene.add(sun);
+const fill = new THREE.DirectionalLight(0xffffff, 0.5); fill.position.set(200, 300, -100); scene.add(fill);
+
+let dirty = true;
+function size() {
+  const w = box.clientWidth, h = box.clientHeight;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); dirty = true;
+}
+addEventListener("resize", size); size();
+controls.addEventListener("change", () => { dirty = true; });
+(function loop() { requestAnimationFrame(loop); controls.update(); if (dirty) { renderer.render(scene, camera); dirty = false; } })();
+
+const names = ["slats", "flaps", "spoilers", "aileron"];
+const movers = { slats: [], flaps: [], spoilers: [], aileron: [] };
+function setDrive(name, deg) {
+  for (const m of movers[name]) m.group.quaternion.setFromAxisAngle(m.axis, deg * Math.PI / 180);
+  document.getElementById("v_" + name).textContent = deg + "°";
+  dirty = true;
+}
+
+try {
+  const [meta, buf] = await Promise.all([fetch("wing.json").then(r => r.json()), fetch("wing.bin").then(r => r.arrayBuffer())]);
+  for (const p of meta.parts) {
+    let g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(buf, p.pos[0], p.pos[1] * 3), 3));
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, p.idx[0], p.idx[1]), 1));
+    g = toCreasedNormals(g, 0.6);             // smooth skins, sharp panel edges
+    const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.55, metalness: 0.08 }));
+    if (p.drive) {                             // a hinge: a group at the hinge point, the mesh shifted back inside it
+      const group = new THREE.Group(); group.position.fromArray(p.origin);
+      mesh.position.fromArray(p.origin).negate(); group.add(mesh); scene.add(group);
+      movers[p.drive].push({ group, axis: new THREE.Vector3().fromArray(p.axis).normalize() });
+    } else scene.add(mesh);
+  }
+  for (const n of names) {
+    const el = document.getElementById(n), [lo, hi, at] = meta.drives[n];
+    el.min = lo; el.max = hi; el.value = at; setDrive(n, at);
+    el.addEventListener("input", () => setDrive(n, +el.value));
+  }
+  for (const b of document.querySelectorAll("button[data-pose]")) b.addEventListener("click", () => {
+    b.dataset.pose.split(",").forEach((v, i) => { document.getElementById(names[i]).value = v; setDrive(names[i], +v); });
+  });
+  msg.remove();
+} catch (e) {
+  msg.textContent = "The 3D model could not load here. The pictures in the post show the same model.";
+}
+</script>
+</body>
+</html>
